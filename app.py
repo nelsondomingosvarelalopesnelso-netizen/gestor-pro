@@ -1,6 +1,6 @@
 from flask import Flask, render_template_string, request, redirect, url_for, session, flash
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
 
@@ -59,6 +59,14 @@ class Caixa(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     valor = db.Column(db.Float, default=0)
 
+class FechamentoDia(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    data = db.Column(db.Date)
+    total_bruto = db.Column(db.Float)
+    total_lucro = db.Column(db.Float)
+    qtd_vendas = db.Column(db.Integer)
+    nota = db.Column(db.Text)
+
 # ---------- TEMPLATE ----------
 TEMPLATE = """
 <!DOCTYPE html>
@@ -68,30 +76,25 @@ TEMPLATE = """
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ config.nome_negocio or 'Gestor Pro' }}</title>
     <style>
-        :root {
-            --bg: #0b1120; --card: #1e293b; --accent: #6366f1; --text: #f1f5f9; --muted: #94a3b8;
-            --green: #10b981; --red: #ef4444; --border: #334155;
-        }
-        body.light {
-            --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b; --border: #e2e8f0;
-        }
+        :root { --bg:#0b1120; --card:#1e293b; --accent:#6366f1; --text:#f1f5f9; --muted:#94a3b8; --green:#10b981; --red:#ef4444; --border:#334155; }
+        body.light { --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#64748b; --border:#e2e8f0; }
         * { box-sizing: border-box; }
-        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; transition: background .3s, color .3s; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; }
         .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
-        .nav { display: flex; gap: 20px; margin-bottom: 24px; flex-wrap: wrap; align-items: center; }
+        .nav { display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; align-items: center; }
         .nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
         .nav a:hover { color: var(--text); }
-        .card { background: var(--card); border-radius: 16px; padding: 24px; margin-bottom: 20px; border: 1px solid var(--border); box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); }
+        .card { background: var(--card); border-radius: 16px; padding: 24px; margin-bottom: 20px; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,.15); }
         .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
         input, select, button { width: 100%; padding: 12px 16px; margin: 6px 0; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
-        button { background: var(--accent); border: none; color: white; font-weight: 600; cursor: pointer; }
+        button { background: var(--accent); border: none; color: white; font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(99,102,241,.4); }
         button:hover { opacity: .9; }
-        button.danger { background: var(--red); }
+        button.danger { background: var(--red); box-shadow: 0 2px 6px rgba(239,68,68,.4); }
         .verde { color: var(--green); font-weight: 700; }
         .vermelho { color: var(--red); font-weight: 700; }
         table { width: 100%; border-collapse: collapse; }
         th, td { padding: 12px; text-align: left; border-bottom: 1px solid var(--border); }
-        th { color: var(--muted); font-weight: 600; }
+        th { color: var(--muted); }
         a { color: #818cf8; }
         .indicador { padding: 16px; border-radius: 12px; text-align: center; font-size: 1.15em; font-weight: 700; margin-bottom: 20px; }
     </style>
@@ -103,6 +106,11 @@ TEMPLATE = """
         <a href="/">Dashboard</a>
         <a href="/venda">Venda</a>
         <a href="/produtos">Produtos</a>
+        <a href="/estoque">Estoque</a>
+        <a href="/historico">Histórico</a>
+        <a href="/relatorio">Relatório</a>
+        <a href="/ranking">Ranking</a>
+        <a href="/mensal">Mensal</a>
         <a href="/compras">Compras</a>
         <a href="/restos">Restos</a>
         <a href="/caixa">Caixa</a>
@@ -204,9 +212,12 @@ def dashboard():
         return redirect("/login")
     conf = get_config()
     hoje = date.today()
-    vendas = Venda.query.filter(db.func.date(Venda.data) == hoje).all()
-    total = sum(v.valor_total for v in vendas)
-    lucro = sum(v.lucro for v in vendas)
+    inicio_mes = hoje.replace(day=1)
+    vendas_hoje = Venda.query.filter(db.func.date(Venda.data) == hoje).all()
+    vendas_mes = Venda.query.filter(Venda.data >= inicio_mes).all()
+    total_hoje = sum(v.valor_total for v in vendas_hoje)
+    lucro_hoje = sum(v.lucro for v in vendas_hoje)
+    total_mes = sum(v.valor_total for v in vendas_mes)
     ultima = Venda.query.order_by(Venda.data.desc()).first()
     parado = True
     tempo = "Sem vendas hoje"
@@ -215,12 +226,14 @@ def dashboard():
         parado = minutos > 30
         tempo = f"{minutos} min sem venda" if minutos > 0 else "A vender agora"
     cor = "vermelho" if parado else "verde"
+    valor_estoque = sum((p.preco_compra or 0) * p.quantidade for p in Produto.query.all())
     content = f"""
     <div class="indicador {cor}">{tempo}</div>
     <div class="grid">
-        <div class="card"><h3>Vendas Hoje</h3><p style="font-size:1.7em;font-weight:700;">{total:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Lucro Hoje</h3><p style="font-size:1.7em;font-weight:700;">{lucro:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Nº de Vendas</h3><p style="font-size:1.7em;font-weight:700;">{len(vendas)}</p></div>
+        <div class="card"><h3>Vendas Hoje</h3><p style="font-size:1.7em;font-weight:700;">{total_hoje:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Lucro Hoje</h3><p style="font-size:1.7em;font-weight:700;">{lucro_hoje:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Vendas do Mês</h3><p style="font-size:1.7em;font-weight:700;">{total_mes:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Valor em Estoque</h3><p style="font-size:1.7em;font-weight:700;">{valor_estoque:.2f} {conf.moeda}</p></div>
         <div class="card"><h3>Caixa</h3><p style="font-size:1.7em;font-weight:700;">{get_caixa().valor:.2f} {conf.moeda}</p></div>
     </div>
     """
@@ -278,7 +291,7 @@ def produtos():
     for p in lista:
         margem = p.preco_venda - p.preco_compra
         lucro_total = margem * p.quantidade
-        rows += f"<tr><td>{p.nome}</td><td>{p.preco_venda:.2f}</td><td>{p.preco_compra:.2f}</td><td>{margem:.2f}</td><td>{lucro_total:.2f}</td><td>{p.quantidade}</td></tr>"
+        rows += f"<tr><td>{p.nome}</td><td>{p.preco_venda:.2f}</td><td>{p.preco_compra:.2f}</td><td>{margem:.2f}</td><td>{lucro_total:.2f}</td><td>{p.quantidade}</td><td><a href='/editar-produto/{p.id}'>Editar</a> <a href='/eliminar-produto/{p.id}' style='color:var(--red)'>Eliminar</a></td></tr>"
     content = f"""
     <div class="card">
         <h2>Novo Produto</h2>
@@ -291,10 +304,168 @@ def produtos():
         </form>
     </div>
     <div class="card">
-        <table><tr><th>Nome</th><th>Venda</th><th>Compra</th><th>Lucro/un</th><th>Lucro total</th><th>Estoque</th></tr>{rows}</table>
+        <table><tr><th>Nome</th><th>Venda</th><th>Compra</th><th>Lucro/un</th><th>Lucro total</th><th>Estoque</th><th></th></tr>{rows}</table>
     </div>
     """
     return render_template_string(TEMPLATE, content=content, config=conf)
+
+@app.route("/editar-produto/<int:pid>", methods=["GET", "POST"])
+def editar_produto(pid):
+    if session.get("tipo") != "admin":
+        return redirect("/")
+    p = Produto.query.get_or_404(pid)
+    if request.method == "POST":
+        p.nome = request.form["nome"]
+        p.preco_venda = float(request.form["preco_venda"])
+        p.preco_compra = float(request.form.get("preco_compra", 0))
+        p.quantidade = int(request.form.get("quantidade", 0))
+        db.session.commit()
+        return redirect("/produtos")
+    content = f"""
+    <div class="card" style="max-width:520px;">
+        <h2>Editar Produto</h2>
+        <form method="POST">
+            <input name="nome" value="{p.nome}" required>
+            <input name="preco_venda" type="number" step="0.01" value="{p.preco_venda}" required>
+            <input name="preco_compra" type="number" step="0.01" value="{p.preco_compra}">
+            <input name="quantidade" type="number" value="{p.quantidade}">
+            <button>Guardar</button>
+        </form>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/eliminar-produto/<int:pid>")
+def eliminar_produto(pid):
+    if session.get("tipo") != "admin":
+        return redirect("/")
+    db.session.delete(Produto.query.get_or_404(pid))
+    db.session.commit()
+    return redirect("/produtos")
+
+@app.route("/estoque")
+def estoque():
+    if "user_id" not in session:
+        return redirect("/login")
+    produtos = Produto.query.order_by(Produto.nome).all()
+    rows = ""
+    for p in produtos:
+        rows += f"""<tr><td>{p.nome}</td><td>{p.quantidade}</td>
+        <td>
+            <form method="POST" action="/ajustar-estoque/{p.id}" style="display:inline"><input type="hidden" name="acao" value="mais"><button style="width:auto;padding:6px 12px">+</button></form>
+            <form method="POST" action="/ajustar-estoque/{p.id}" style="display:inline"><input type="hidden" name="acao" value="menos"><button class="danger" style="width:auto;padding:6px 12px">-</button></form>
+        </td></tr>"""
+    content = f"""
+    <div class="card">
+        <h2>Estoque</h2>
+        <table><tr><th>Produto</th><th>Quantidade</th><th></th></tr>{rows}</table>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/ajustar-estoque/<int:pid>", methods=["POST"])
+def ajustar_estoque(pid):
+    if "user_id" not in session:
+        return redirect("/login")
+    p = Produto.query.get_or_404(pid)
+    if request.form["acao"] == "mais":
+        p.quantidade += 1
+    else:
+        p.quantidade = max(0, p.quantidade - 1)
+    db.session.commit()
+    return redirect("/estoque")
+
+@app.route("/historico")
+def historico():
+    if "user_id" not in session:
+        return redirect("/login")
+    vendas = Venda.query.order_by(Venda.data.desc()).limit(100).all()
+    rows = "".join(f"<tr><td>{v.data.strftime('%d/%m/%Y %H:%M')}</td><td>{v.produto.nome}</td><td>{v.quantidade}</td><td>{v.valor_total:.2f}</td></tr>" for v in vendas)
+    limpar = '<form method="POST" action="/limpar-historico"><button class="danger">Limpar Histórico</button></form>' if session.get("tipo") == "admin" else ""
+    content = f"""
+    <div class="card">
+        <h2>Histórico</h2>
+        {limpar}
+        <table><tr><th>Data</th><th>Produto</th><th>Qtd</th><th>Valor</th></tr>{rows}</table>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/limpar-historico", methods=["POST"])
+def limpar_historico():
+    if session.get("tipo") != "admin":
+        return redirect("/")
+    Venda.query.delete()
+    db.session.commit()
+    return redirect("/historico")
+
+@app.route("/relatorio")
+def relatorio():
+    if "user_id" not in session:
+        return redirect("/login")
+    fechamentos = FechamentoDia.query.order_by(FechamentoDia.data.desc()).all()
+    rows = "".join(f"<tr><td>{f.data.strftime('%d/%m/%Y')}</td><td>{f.total_bruto:.2f}</td><td>{f.total_lucro:.2f}</td><td>{f.qtd_vendas}</td></tr>" for f in fechamentos)
+    content = f"""
+    <div class="card">
+        <h2>Relatório</h2>
+        <form method="POST" action="/finalizar-dia">
+            <textarea name="nota" placeholder="Nota do dia"></textarea>
+            <button>Finalizar Dia</button>
+        </form>
+        <table><tr><th>Data</th><th>Bruto</th><th>Lucro</th><th>Vendas</th></tr>{rows}</table>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/finalizar-dia", methods=["POST"])
+def finalizar_dia():
+    if "user_id" not in session:
+        return redirect("/login")
+    hoje = date.today()
+    vendas = Venda.query.filter(db.func.date(Venda.data) == hoje).all()
+    bruto = sum(v.valor_total for v in vendas)
+    lucro = sum(v.lucro for v in vendas)
+    db.session.add(FechamentoDia(data=hoje, total_bruto=bruto, total_lucro=lucro, qtd_vendas=len(vendas), nota=request.form.get("nota", "")))
+    db.session.commit()
+    flash("Dia finalizado.")
+    return redirect("/relatorio")
+
+@app.route("/ranking")
+def ranking():
+    if "user_id" not in session:
+        return redirect("/login")
+    vendas = Venda.query.filter(db.func.date(Venda.data) == date.today()).all()
+    por = {}
+    for v in vendas:
+        n = v.produto.nome
+        por[n] = por.get(n, 0) + v.valor_total
+    rank = sorted(por.items(), key=lambda x: x[1], reverse=True)
+    rows = "".join(f"<tr><td>{i}</td><td>{n}</td><td>{v:.2f}</td></tr>" for i, (n, v) in enumerate(rank, 1))
+    content = f"""
+    <div class="card">
+        <h2>Ranking de Hoje</h2>
+        <table><tr><th>#</th><th>Produto</th><th>Valor</th></tr>{rows}</table>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/mensal")
+def mensal():
+    if "user_id" not in session:
+        return redirect("/login")
+    hoje = date.today()
+    inicio = hoje.replace(day=1)
+    vendas = Venda.query.filter(Venda.data >= inicio).all()
+    total = sum(v.valor_total for v in vendas)
+    lucro = sum(v.lucro for v in vendas)
+    content = f"""
+    <div class="card">
+        <h2>Mensal</h2>
+        <p>Total vendido: <b>{total:.2f}</b></p>
+        <p>Lucro: <b>{lucro:.2f}</b></p>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
 
 @app.route("/compras", methods=["GET", "POST"])
 def compras():
