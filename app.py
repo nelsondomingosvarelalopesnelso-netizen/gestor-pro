@@ -1,6 +1,6 @@
 from flask import Flask, render_template_string, request, redirect, url_for, session, flash
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
 
@@ -41,7 +41,7 @@ class Venda(db.Model):
     usuario_id = db.Column(db.Integer, db.ForeignKey("usuario.id"))
     produto = db.relationship("Produto")
 
-# ---------- TEMPLATE BASE ----------
+# ---------- TEMPLATE ----------
 TEMPLATE = """
 <!DOCTYPE html>
 <html lang="pt">
@@ -50,18 +50,35 @@ TEMPLATE = """
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ config.nome_negocio or 'Gestor Pro' }}</title>
     <style>
-        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; }
-        .container { max-width: 1100px; margin: 0 auto; padding: 20px; }
-        .card { background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
-        .produto { background: #334155; border-radius: 10px; padding: 16px; text-align: center; }
-        input, select, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 8px; border: none; }
-        button { background: #3b82f6; color: white; cursor: pointer; }
-        button.danger { background: #ef4444; }
-        .verde { color: #22c55e; font-weight: bold; }
-        .vermelho { color: #ef4444; font-weight: bold; }
-        .nav a { color: #93c5fd; margin-right: 16px; text-decoration: none; }
-        .indicador { padding: 12px; border-radius: 8px; text-align: center; font-size: 1.2em; margin-bottom: 16px; }
+        :root {
+            --bg: #0b1120;
+            --card: #1e293b;
+            --accent: #6366f1;
+            --accent-hover: #4f46e5;
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --success: #10b981;
+            --danger: #ef4444;
+        }
+        * { box-sizing: border-box; }
+        body { font-family: 'Inter', system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+        .nav { display: flex; gap: 24px; margin-bottom: 32px; flex-wrap: wrap; }
+        .nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+        .nav a:hover { color: var(--text); }
+        .card { background: var(--card); border-radius: 16px; padding: 24px; margin-bottom: 20px; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.3); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; }
+        .produto { background: #273549; border-radius: 12px; padding: 20px; text-align: center; }
+        input, select, button { width: 100%; padding: 12px 16px; margin: 8px 0; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: var(--text); }
+        button { background: var(--accent); border: none; font-weight: 600; cursor: pointer; }
+        button:hover { background: var(--accent-hover); }
+        .indicador { padding: 16px; border-radius: 12px; text-align: center; font-size: 1.1em; font-weight: 600; margin-bottom: 24px; }
+        .verde { background: #064e3b; color: var(--success); }
+        .vermelho { background: #7f1d1d; color: var(--danger); }
+        .login-box { max-width: 420px; margin: 80px auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #334155; }
+        a { color: #818cf8; }
     </style>
 </head>
 <body>
@@ -104,7 +121,7 @@ def login():
             return redirect("/")
         flash("Email ou senha incorretos.")
     content = """
-    <div class="card" style="max-width:400px;margin:80px auto;">
+    <div class="card login-box">
         <h2>Entrar</h2>
         <form method="POST">
             <input type="email" name="email" placeholder="Email" required>
@@ -123,18 +140,13 @@ def registrar():
             flash("Email já cadastrado.")
         else:
             tipo = "admin" if Usuario.query.count() == 0 else "funcionario"
-            novo = Usuario(
-                nome=request.form["nome"],
-                email=request.form["email"],
-                senha=generate_password_hash(request.form["senha"]),
-                tipo=tipo
-            )
+            novo = Usuario(nome=request.form["nome"], email=request.form["email"], senha=generate_password_hash(request.form["senha"]), tipo=tipo)
             db.session.add(novo)
             db.session.commit()
             flash("Conta criada!")
             return redirect("/login")
     content = """
-    <div class="card" style="max-width:400px;margin:80px auto;">
+    <div class="card login-box">
         <h2>Criar Conta</h2>
         <form method="POST">
             <input type="text" name="nome" placeholder="Nome" required>
@@ -171,13 +183,11 @@ def dashboard():
         tempo = f"{minutos} minutos sem venda" if minutos > 0 else "A vender agora"
     cor = "vermelho" if parado else "verde"
     content = f"""
-    <div class="indicador {cor}">
-        {tempo}
-    </div>
+    <div class="indicador {cor}">{tempo}</div>
     <div class="grid">
-        <div class="card"><h3>Vendas Hoje</h3><p>{total_venda:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Lucro Hoje</h3><p>{total_lucro:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Nº de Vendas</h3><p>{len(vendas_hoje)}</p></div>
+        <div class="card"><h3>Vendas Hoje</h3><p style="font-size:1.8em;margin:8px 0;">{total_venda:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Lucro Hoje</h3><p style="font-size:1.8em;margin:8px 0;">{total_lucro:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Nº de Vendas</h3><p style="font-size:1.8em;margin:8px 0;">{len(vendas_hoje)}</p></div>
     </div>
     """
     return render_template_string(TEMPLATE, content=content, config=conf)
@@ -198,7 +208,7 @@ def venda():
             <p>Estoque: {p.quantidade}</p>
             <p>Lucro/un: {margem:.2f} {conf.moeda}</p>
             <form method="POST" action="/vender/{p.id}">
-                <input type="number" name="qtd" value="1" min="1" max="{p.quantidade}">
+                <input type="number" name="qtd" value="1" min="1" max="{p.quantidade or 999}">
                 <button>Vender</button>
             </form>
         </div>
@@ -227,12 +237,7 @@ def produtos():
     if "user_id" not in session or session.get("tipo") != "admin":
         return redirect("/")
     if request.method == "POST":
-        p = Produto(
-            nome=request.form["nome"],
-            preco_venda=float(request.form["preco_venda"]),
-            preco_compra=float(request.form.get("preco_compra", 0)),
-            quantidade=int(request.form.get("quantidade", 0))
-        )
+        p = Produto(nome=request.form["nome"], preco_venda=float(request.form["preco_venda"]), preco_compra=float(request.form.get("preco_compra", 0)), quantidade=int(request.form.get("quantidade", 0)))
         db.session.add(p)
         db.session.commit()
         return redirect("/produtos")
@@ -254,7 +259,7 @@ def produtos():
         </form>
     </div>
     <div class="card">
-        <table style="width:100%"><tr><th>Nome</th><th>Venda</th><th>Compra</th><th>Lucro</th><th>Estoque</th></tr>{rows}</table>
+        <table><tr><th>Nome</th><th>Venda</th><th>Compra</th><th>Lucro</th><th>Estoque</th></tr>{rows}</table>
     </div>
     """
     return render_template_string(TEMPLATE, content=content, config=conf)
@@ -284,7 +289,7 @@ def utilizadores():
             <button>Criar</button>
         </form>
     </div>
-    <div class="card"><table style="width:100%"><tr><th>Nome</th><th>Email</th><th>Tipo</th><th></th></tr>{rows}</table></div>
+    <div class="card"><table><tr><th>Nome</th><th>Email</th><th>Tipo</th><th></th></tr>{rows}</table></div>
     """
     return render_template_string(TEMPLATE, content=content, config=get_config())
 
@@ -299,7 +304,7 @@ def redefinir(uid):
         flash("Senha redefinida.")
         return redirect("/utilizadores")
     content = f"""
-    <div class="card" style="max-width:400px;">
+    <div class="card" style="max-width:420px;">
         <h2>Redefinir senha de {user.nome}</h2>
         <form method="POST">
             <input name="senha" placeholder="Nova senha" required>
@@ -322,7 +327,7 @@ def configuracoes():
         flash("Definições guardadas.")
         return redirect("/configuracoes")
     content = f"""
-    <div class="card" style="max-width:500px;">
+    <div class="card" style="max-width:520px;">
         <h2>Definições</h2>
         <form method="POST">
             <label>Nome do negócio</label>
@@ -337,7 +342,6 @@ def configuracoes():
     """
     return render_template_string(TEMPLATE, content=content, config=conf)
 
-# Cria as tabelas ao arrancar (funciona com gunicorn)
 with app.app_context():
     db.create_all()
 
