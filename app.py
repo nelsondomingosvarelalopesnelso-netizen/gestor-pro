@@ -1,6 +1,6 @@
 from flask import Flask, render_template_string, request, redirect, url_for, session, flash
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
 
@@ -68,26 +68,35 @@ TEMPLATE = """
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ config.nome_negocio or 'Gestor Pro' }}</title>
     <style>
-        :root { --bg:#0b1120; --card:#1e293b; --accent:#6366f1; --text:#f1f5f9; --muted:#94a3b8; --green:#10b981; --red:#ef4444; }
+        :root {
+            --bg: #0b1120; --card: #1e293b; --accent: #6366f1; --text: #f1f5f9; --muted: #94a3b8;
+            --green: #10b981; --red: #ef4444; --border: #334155;
+        }
+        body.light {
+            --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b; --border: #e2e8f0;
+        }
         * { box-sizing: border-box; }
-        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; transition: background .3s, color .3s; }
         .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
-        .nav { display: flex; gap: 20px; margin-bottom: 24px; flex-wrap: wrap; }
-        .nav a { color: var(--muted); text-decoration: none; }
+        .nav { display: flex; gap: 20px; margin-bottom: 24px; flex-wrap: wrap; align-items: center; }
+        .nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
         .nav a:hover { color: var(--text); }
-        .card { background: var(--card); border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+        .card { background: var(--card); border-radius: 16px; padding: 24px; margin-bottom: 20px; border: 1px solid var(--border); box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); }
         .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
-        input, select, button { width: 100%; padding: 12px; margin: 6px 0; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: var(--text); }
-        button { background: var(--accent); border: none; cursor: pointer; }
+        input, select, button { width: 100%; padding: 12px 16px; margin: 6px 0; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+        button { background: var(--accent); border: none; color: white; font-weight: 600; cursor: pointer; }
+        button:hover { opacity: .9; }
         button.danger { background: var(--red); }
-        .verde { color: var(--green); font-weight: bold; }
-        .vermelho { color: var(--red); font-weight: bold; }
+        .verde { color: var(--green); font-weight: 700; }
+        .vermelho { color: var(--red); font-weight: 700; }
         table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #334155; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid var(--border); }
+        th { color: var(--muted); font-weight: 600; }
         a { color: #818cf8; }
+        .indicador { padding: 16px; border-radius: 12px; text-align: center; font-size: 1.15em; font-weight: 700; margin-bottom: 20px; }
     </style>
 </head>
-<body>
+<body id="body">
 <div class="container">
     {% if session.user_id %}
     <div class="nav">
@@ -99,6 +108,7 @@ TEMPLATE = """
         <a href="/caixa">Caixa</a>
         <a href="/utilizadores">Utilizadores</a>
         <a href="/configuracoes">Definições</a>
+        <a href="#" onclick="toggleDark();return false;">Modo</a>
         <a href="/logout">Sair</a>
     </div>
     {% endif %}
@@ -107,6 +117,13 @@ TEMPLATE = """
     {% endwith %}
     {{ content|safe }}
 </div>
+<script>
+function toggleDark() {
+    document.getElementById('body').classList.toggle('light');
+    localStorage.setItem('light', document.getElementById('body').classList.contains('light'));
+}
+if (localStorage.getItem('light') === 'true') document.getElementById('body').classList.add('light');
+</script>
 </body>
 </html>
 """
@@ -199,12 +216,12 @@ def dashboard():
         tempo = f"{minutos} min sem venda" if minutos > 0 else "A vender agora"
     cor = "vermelho" if parado else "verde"
     content = f"""
-    <div class="card {cor}" style="text-align:center;font-size:1.2em;font-weight:bold;">{tempo}</div>
+    <div class="indicador {cor}">{tempo}</div>
     <div class="grid">
-        <div class="card"><h3>Vendas Hoje</h3><p style="font-size:1.6em;">{total:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Lucro Hoje</h3><p style="font-size:1.6em;">{lucro:.2f} {conf.moeda}</p></div>
-        <div class="card"><h3>Nº de Vendas</h3><p style="font-size:1.6em;">{len(vendas)}</p></div>
-        <div class="card"><h3>Caixa</h3><p style="font-size:1.6em;">{get_caixa().valor:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Vendas Hoje</h3><p style="font-size:1.7em;font-weight:700;">{total:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Lucro Hoje</h3><p style="font-size:1.7em;font-weight:700;">{lucro:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Nº de Vendas</h3><p style="font-size:1.7em;font-weight:700;">{len(vendas)}</p></div>
+        <div class="card"><h3>Caixa</h3><p style="font-size:1.7em;font-weight:700;">{get_caixa().valor:.2f} {conf.moeda}</p></div>
     </div>
     """
     return render_template_string(TEMPLATE, content=content, config=conf)
@@ -360,7 +377,7 @@ def caixa():
     content = f"""
     <div class="card" style="max-width:420px;">
         <h2>Caixa</h2>
-        <p style="font-size:1.8em;">{c.valor:.2f} {conf.moeda}</p>
+        <p style="font-size:2em;font-weight:700;">{c.valor:.2f} {conf.moeda}</p>
         <form method="POST">
             <input name="valor" type="number" step="0.01" value="{c.valor}">
             <button>Alterar</button>
@@ -453,6 +470,13 @@ def configuracoes():
 
 with app.app_context():
     db.create_all()
+    try:
+        db.session.execute(db.text("ALTER TABLE configuracao ADD COLUMN IF NOT EXISTS meta_lucro FLOAT DEFAULT 0"))
+        db.session.execute(db.text("ALTER TABLE configuracao ADD COLUMN IF NOT EXISTS tipo_venda VARCHAR(20) DEFAULT 'retalho'"))
+        db.session.commit()
+    except Exception as e:
+        print(e)
+        db.session.rollback()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
