@@ -1,171 +1,151 @@
-from flask import Flask, render_template_string, request, redirect, session, flash
+from flask import Flask, render_template_string, request, redirect, url_for, session, flash
 from flask_sqlalchemy import SQLAlchemy
+from datetime import datetime, date, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
-from datetime import datetime
+import os
 
 app = Flask(__name__)
-app.secret_key = "gestor-pro-2026-secreto"
-app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql://neondb_owner:npg_rGFtVz1DS7pm@ep-snowy-unit-bo4tro8k-pooler.c-11.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+app.secret_key = "gestor-pro-2026"
+app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "sqlite:///gestor.db")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 db = SQLAlchemy(app)
 
-# ==================== MODELS ====================
+# ---------- MODELOS ----------
 class Usuario(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nome = db.Column(db.String(100), nullable=False)
     email = db.Column(db.String(120), unique=True, nullable=False)
     senha = db.Column(db.String(200), nullable=False)
     tipo = db.Column(db.String(20), default="funcionario")
-    ativo = db.Column(db.Boolean, default=True)
 
 class Configuracao(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    nome_negocio = db.Column(db.String(120), default="Gestor Pro")
+    nome_negocio = db.Column(db.String(100), default="Gestor Pro")
     moeda = db.Column(db.String(10), default="Kz")
     meta_venda = db.Column(db.Float, default=0)
-    meta_lucro = db.Column(db.Float, default=0)
-    valor_caixa_dia = db.Column(db.Float, default=0)
-    modo_venda = db.Column(db.String(20), default="retalho")
-    usar_fechar_dia = db.Column(db.Boolean, default=True)
-    usar_compras = db.Column(db.Boolean, default=True)
-    usar_restos = db.Column(db.Boolean, default=True)
-    usar_lucro = db.Column(db.Boolean, default=True)
-    usar_categorias = db.Column(db.Boolean, default=True)
-    usar_ranking = db.Column(db.Boolean, default=True)
 
-# ==================== TEMPLATE ====================
-T = r"""<!DOCTYPE html>
+class Produto(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(120), nullable=False)
+    preco_venda = db.Column(db.Float, nullable=False)
+    preco_compra = db.Column(db.Float, default=0)
+    quantidade = db.Column(db.Integer, default=0)
+
+class Venda(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    produto_id = db.Column(db.Integer, db.ForeignKey("produto.id"))
+    quantidade = db.Column(db.Integer)
+    valor_total = db.Column(db.Float)
+    lucro = db.Column(db.Float, default=0)
+    data = db.Column(db.DateTime, default=datetime.utcnow)
+    usuario_id = db.Column(db.Integer, db.ForeignKey("usuario.id"))
+    produto = db.relationship("Produto")
+
+# ---------- TEMPLATE BASE ----------
+TEMPLATE = """
+<!DOCTYPE html>
 <html lang="pt">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ titulo or "Gestor Pro" }}</title>
-<style>
-*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-:root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--muted:#94a3b8;--blue:#38bdf8;--border:#334155}
-body{background:var(--bg);color:var(--text);min-height:100vh}
-a{color:inherit;text-decoration:none}
-.wrap{max-width:900px;margin:0 auto;padding:16px}
-.top{background:var(--card);border-bottom:1px solid var(--border);padding:14px 16px;margin-bottom:16px}
-.top h1{font-size:1.15rem;color:var(--blue)}
-.top .sub{font-size:.8rem;color:var(--muted);margin-top:2px}
-.nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.nav a{background:#334155;padding:6px 12px;border-radius:16px;font-size:.78rem}
-.nav a:hover{background:#0ea5e9;color:#fff}
-.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:14px}
-.card h2{font-size:1rem;color:var(--blue);margin-bottom:12px}
-label{display:block;font-size:.8rem;color:var(--muted);margin:10px 0 4px}
-input,select,button,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#0f172a;color:var(--text);font-size:14px;margin-bottom:6px}
-button{background:linear-gradient(135deg,#0284c7,#0ea5e9);color:#fff;border:none;font-weight:600;cursor:pointer;margin-top:8px}
-.flash{background:#14532d;color:#bbf7d0;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:.85rem}
-.check{display:flex;align-items:center;gap:8px;margin:10px 0}
-.check input{width:auto;margin:0}
-.login-box{max-width:380px;margin:60px auto}
-.muted{color:var(--muted);font-size:.85rem}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{padding:8px;border-bottom:1px solid var(--border);text-align:left}
-th{color:var(--blue)}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ config.nome_negocio or 'Gestor Pro' }}</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; }
+        .container { max-width: 1100px; margin: 0 auto; padding: 20px; }
+        .card { background: #1e293b; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+        .produto { background: #334155; border-radius: 10px; padding: 16px; text-align: center; }
+        input, select, button { width: 100%; padding: 10px; margin: 6px 0; border-radius: 8px; border: none; }
+        button { background: #3b82f6; color: white; cursor: pointer; }
+        button.danger { background: #ef4444; }
+        .verde { color: #22c55e; font-weight: bold; }
+        .vermelho { color: #ef4444; font-weight: bold; }
+        .nav a { color: #93c5fd; margin-right: 16px; text-decoration: none; }
+        .indicador { padding: 12px; border-radius: 8px; text-align: center; font-size: 1.2em; margin-bottom: 16px; }
+    </style>
 </head>
 <body>
-{% if session.get('user_id') %}
-<div class="top">
-  <h1>{{ nome_negocio }}</h1>
-  <div class="sub">{{ session.get('nome') }} · {{ session.get('tipo') }}</div>
-  <div class="nav">
-    <a href="/">Início</a>
-    {% if session.get('tipo')=='admin' %}<a href="/configuracoes">Configurações</a>{% endif %}
-    {% if session.get('tipo')=='admin' %}<a href="/utilizadores">Utilizadores</a>{% endif %}
-    <a href="/logout">Sair</a>
-  </div>
-</div>
-{% endif %}
-<div class="wrap">
-{% with messages = get_flashed_messages() %}
-  {% if messages %}{% for m in messages %}<div class="flash">{{ m }}</div>{% endfor %}{% endif %}
-{% endwith %}
-{{ content|safe }}
+<div class="container">
+    {% if session.user_id %}
+    <div class="nav">
+        <a href="/">Dashboard</a>
+        <a href="/venda">Venda</a>
+        <a href="/produtos">Produtos</a>
+        <a href="/utilizadores">Utilizadores</a>
+        <a href="/configuracoes">Definições</a>
+        <a href="/logout">Sair</a>
+    </div>
+    {% endif %}
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}<div class="card">{{ messages[0] }}</div>{% endif %}
+    {% endwith %}
+    {{ content|safe }}
 </div>
 </body>
 </html>
 """
 
 def get_config():
-    c = Configuracao.query.first()
-    if not c:
-        c = Configuracao()
-        db.session.add(c)
+    conf = Configuracao.query.first()
+    if not conf:
+        conf = Configuracao()
+        db.session.add(conf)
         db.session.commit()
-    return c
+    return conf
 
-def is_admin():
-    return session.get("tipo") == "admin"
-
-def require_login():
-    return "user_id" in session
-
+# ---------- ROTAS ----------
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if Usuario.query.count() == 0:
-        return redirect("/setup")
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
-        senha = request.form.get("senha", "")
-        u = Usuario.query.filter_by(email=email, ativo=True).first()
-        if u and check_password_hash(u.senha, senha):
-            session["user_id"] = u.id
-            session["nome"] = u.nome
-            session["tipo"] = u.tipo
-            flash("Sessão iniciada.")
+        user = Usuario.query.filter_by(email=request.form["email"]).first()
+        if user and check_password_hash(user.senha, request.form["senha"]):
+            session["user_id"] = user.id
+            session["tipo"] = user.tipo
             return redirect("/")
         flash("Email ou senha incorretos.")
-    cfg = get_config()
-    content = f"""
-    <div class="card login-box">
-      <h2>Entrar — {cfg.nome_negocio}</h2>
-      <form method="POST">
-        <label>Email</label>
-        <input type="email" name="email" required>
-        <label>Senha</label>
-        <input type="password" name="senha" required>
-        <button type="submit">Entrar</button>
-      </form>
+    content = """
+    <div class="card" style="max-width:400px;margin:80px auto;">
+        <h2>Entrar</h2>
+        <form method="POST">
+            <input type="email" name="email" placeholder="Email" required>
+            <input type="password" name="senha" placeholder="Senha" required>
+            <button>Entrar</button>
+        </form>
+        <p><a href="/registrar">Criar conta</a></p>
     </div>
     """
-    return render_template_string(T, content=content, nome_negocio=cfg.nome_negocio, titulo=cfg.nome_negocio)
+    return render_template_string(TEMPLATE, content=content, config=get_config())
 
-@app.route("/setup", methods=["GET", "POST"])
-def setup():
-    if Usuario.query.count() > 0:
-        return redirect("/login")
+@app.route("/registrar", methods=["GET", "POST"])
+def registrar():
     if request.method == "POST":
-        nome = request.form.get("nome", "").strip()
-        email = request.form.get("email", "").strip().lower()
-        senha = request.form.get("senha", "")
-        if not nome or not email or not senha:
-            flash("Preenche todos os campos.")
+        if Usuario.query.filter_by(email=request.form["email"]).first():
+            flash("Email já cadastrado.")
         else:
-            db.session.add(Usuario(nome=nome, email=email, senha=generate_password_hash(senha), tipo="admin"))
-            get_config()
+            tipo = "admin" if Usuario.query.count() == 0 else "funcionario"
+            novo = Usuario(
+                nome=request.form["nome"],
+                email=request.form["email"],
+                senha=generate_password_hash(request.form["senha"]),
+                tipo=tipo
+            )
+            db.session.add(novo)
             db.session.commit()
-            flash("Administrador criado. Faz login.")
+            flash("Conta criada!")
             return redirect("/login")
     content = """
-    <div class="card login-box">
-      <h2>Configuração inicial</h2>
-      <p class="muted" style="margin-bottom:12px">Cria a conta do administrador deste negócio.</p>
-      <form method="POST">
-        <label>Nome</label>
-        <input name="nome" required>
-        <label>Email</label>
-        <input type="email" name="email" required>
-        <label>Senha</label>
-        <input type="password" name="senha" required minlength="4">
-        <button type="submit">Criar administrador</button>
-      </form>
+    <div class="card" style="max-width:400px;margin:80px auto;">
+        <h2>Criar Conta</h2>
+        <form method="POST">
+            <input type="text" name="nome" placeholder="Nome" required>
+            <input type="email" name="email" placeholder="Email" required>
+            <input type="password" name="senha" placeholder="Senha" required>
+            <button>Registrar</button>
+        </form>
+        <p><a href="/login">Já tenho conta</a></p>
     </div>
     """
-    return render_template_string(T, content=content, nome_negocio="Gestor Pro", titulo="Setup")
+    return render_template_string(TEMPLATE, content=content, config=get_config())
 
 @app.route("/logout")
 def logout():
@@ -173,132 +153,191 @@ def logout():
     return redirect("/login")
 
 @app.route("/")
-def index():
-    if not require_login():
+def dashboard():
+    if "user_id" not in session:
         return redirect("/login")
-    cfg = get_config()
+    conf = get_config()
+    hoje = date.today()
+    vendas_hoje = Venda.query.filter(db.func.date(Venda.data) == hoje).all()
+    total_venda = sum(v.valor_total for v in vendas_hoje)
+    total_lucro = sum(v.lucro for v in vendas_hoje)
+    ultima = Venda.query.order_by(Venda.data.desc()).first()
+    parado = True
+    tempo = "Sem vendas hoje"
+    if ultima and ultima.data.date() == hoje:
+        diff = datetime.utcnow() - ultima.data
+        minutos = int(diff.total_seconds() / 60)
+        parado = minutos > 30
+        tempo = f"{minutos} minutos sem venda" if minutos > 0 else "A vender agora"
+    cor = "vermelho" if parado else "verde"
     content = f"""
-    <div class="card">
-      <h2>Bem-vindo, {session.get('nome')}!</h2>
-      <p class="muted" style="margin:8px 0 14px">Sistema <b>{cfg.nome_negocio}</b> — base pronta.</p>
-      {"<p><a href='/configuracoes'>→ Ir às Configurações</a></p>" if is_admin() else ""}
+    <div class="indicador {cor}">
+        {tempo}
     </div>
-    <div class="card">
-      <h2>Configuração atual</h2>
-      <table>
-        <tr><th>Campo</th><th>Valor</th></tr>
-        <tr><td>Nome</td><td>{cfg.nome_negocio}</td></tr>
-        <tr><td>Moeda</td><td>{cfg.moeda}</td></tr>
-        <tr><td>Meta vendas</td><td>{cfg.meta_venda}</td></tr>
-        <tr><td>Meta lucro</td><td>{cfg.meta_lucro}</td></tr>
-        <tr><td>Caixa ao fechar dia</td><td>{cfg.valor_caixa_dia}</td></tr>
-        <tr><td>Modo venda</td><td>{cfg.modo_venda}</td></tr>
-        <tr><td>Fechar dia</td><td>{"Sim" if cfg.usar_fechar_dia else "Não"}</td></tr>
-        <tr><td>Compras</td><td>{"Sim" if cfg.usar_compras else "Não"}</td></tr>
-        <tr><td>Restos</td><td>{"Sim" if cfg.usar_restos else "Não"}</td></tr>
-        <tr><td>Lucro</td><td>{"Sim" if cfg.usar_lucro else "Não"}</td></tr>
-      </table>
+    <div class="grid">
+        <div class="card"><h3>Vendas Hoje</h3><p>{total_venda:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Lucro Hoje</h3><p>{total_lucro:.2f} {conf.moeda}</p></div>
+        <div class="card"><h3>Nº de Vendas</h3><p>{len(vendas_hoje)}</p></div>
     </div>
     """
-    return render_template_string(T, content=content, nome_negocio=cfg.nome_negocio, titulo=cfg.nome_negocio)
+    return render_template_string(TEMPLATE, content=content, config=conf)
 
-@app.route("/configuracoes", methods=["GET", "POST"])
-def configuracoes():
-    if not require_login() or not is_admin():
+@app.route("/venda")
+def venda():
+    if "user_id" not in session:
+        return redirect("/login")
+    produtos = Produto.query.all()
+    conf = get_config()
+    cards = ""
+    for p in produtos:
+        margem = p.preco_venda - p.preco_compra
+        cards += f"""
+        <div class="produto">
+            <h3>{p.nome}</h3>
+            <p>Venda: {p.preco_venda:.2f} {conf.moeda}</p>
+            <p>Estoque: {p.quantidade}</p>
+            <p>Lucro/un: {margem:.2f} {conf.moeda}</p>
+            <form method="POST" action="/vender/{p.id}">
+                <input type="number" name="qtd" value="1" min="1" max="{p.quantidade}">
+                <button>Vender</button>
+            </form>
+        </div>
+        """
+    content = f"<div class='grid'>{cards}</div>"
+    return render_template_string(TEMPLATE, content=content, config=conf)
+
+@app.route("/vender/<int:pid>", methods=["POST"])
+def vender(pid):
+    if "user_id" not in session:
+        return redirect("/login")
+    p = Produto.query.get_or_404(pid)
+    qtd = int(request.form["qtd"])
+    if qtd > p.quantidade:
+        flash("Estoque insuficiente.")
+        return redirect("/venda")
+    lucro = (p.preco_venda - p.preco_compra) * qtd
+    venda = Venda(produto_id=p.id, quantidade=qtd, valor_total=p.preco_venda*qtd, lucro=lucro, usuario_id=session["user_id"])
+    p.quantidade -= qtd
+    db.session.add(venda)
+    db.session.commit()
+    return redirect("/venda")
+
+@app.route("/produtos", methods=["GET", "POST"])
+def produtos():
+    if "user_id" not in session or session.get("tipo") != "admin":
         return redirect("/")
-    c = get_config()
     if request.method == "POST":
-        c.nome_negocio = request.form.get("nome_negocio", c.nome_negocio).strip() or c.nome_negocio
-        c.moeda = request.form.get("moeda", "Kz").strip() or "Kz"
-        c.meta_venda = float(request.form.get("meta_venda") or 0)
-        c.meta_lucro = float(request.form.get("meta_lucro") or 0)
-        c.valor_caixa_dia = float(request.form.get("valor_caixa_dia") or 0)
-        c.modo_venda = request.form.get("modo_venda", "retalho")
-        c.usar_fechar_dia = "usar_fechar_dia" in request.form
-        c.usar_compras = "usar_compras" in request.form
-        c.usar_restos = "usar_restos" in request.form
-        c.usar_lucro = "usar_lucro" in request.form
-        c.usar_categorias = "usar_categorias" in request.form
-        c.usar_ranking = "usar_ranking" in request.form
+        p = Produto(
+            nome=request.form["nome"],
+            preco_venda=float(request.form["preco_venda"]),
+            preco_compra=float(request.form.get("preco_compra", 0)),
+            quantidade=int(request.form.get("quantidade", 0))
+        )
+        db.session.add(p)
         db.session.commit()
-        flash("Configurações guardadas.")
-        return redirect("/configuracoes")
-
-    def chk(v):
-        return "checked" if v else ""
-
+        return redirect("/produtos")
+    lista = Produto.query.all()
+    conf = get_config()
+    rows = ""
+    for p in lista:
+        margem = p.preco_venda - p.preco_compra
+        rows += f"<tr><td>{p.nome}</td><td>{p.preco_venda:.2f}</td><td>{p.preco_compra:.2f}</td><td>{margem:.2f}</td><td>{p.quantidade}</td></tr>"
     content = f"""
     <div class="card">
-      <h2>Configurações do negócio</h2>
-      <form method="POST">
-        <label>Nome do estabelecimento</label>
-        <input name="nome_negocio" value="{c.nome_negocio}" required>
-        <label>Moeda</label>
-        <input name="moeda" value="{c.moeda}">
-        <label>Meta de vendas (0 = sem meta)</label>
-        <input type="number" step="0.01" name="meta_venda" value="{c.meta_venda}">
-        <label>Meta de lucro (0 = sem meta)</label>
-        <input type="number" step="0.01" name="meta_lucro" value="{c.meta_lucro}">
-        <label>Valor caixa ao finalizar dia (0 = não desconta)</label>
-        <input type="number" step="0.01" name="valor_caixa_dia" value="{c.valor_caixa_dia}">
-        <label>Modo de venda</label>
-        <select name="modo_venda">
-          <option value="retalho" {"selected" if c.modo_venda=="retalho" else ""}>Retalho</option>
-          <option value="grosso" {"selected" if c.modo_venda=="grosso" else ""}>Grosso</option>
-          <option value="ambos" {"selected" if c.modo_venda=="ambos" else ""}>Ambos</option>
-        </select>
-        <div class="check"><input type="checkbox" name="usar_fechar_dia" {chk(c.usar_fechar_dia)}> Fechar dia</div>
-        <div class="check"><input type="checkbox" name="usar_compras" {chk(c.usar_compras)}> Compras</div>
-        <div class="check"><input type="checkbox" name="usar_restos" {chk(c.usar_restos)}> Restos</div>
-        <div class="check"><input type="checkbox" name="usar_lucro" {chk(c.usar_lucro)}> Lucro</div>
-        <div class="check"><input type="checkbox" name="usar_categorias" {chk(c.usar_categorias)}> Categorias</div>
-        <div class="check"><input type="checkbox" name="usar_ranking" {chk(c.usar_ranking)}> Ranking</div>
-        <button type="submit">Guardar</button>
-      </form>
+        <h2>Novo Produto</h2>
+        <form method="POST">
+            <input name="nome" placeholder="Nome" required>
+            <input name="preco_venda" placeholder="Preço de venda" type="number" step="0.01" required>
+            <input name="preco_compra" placeholder="Preço de compra" type="number" step="0.01">
+            <input name="quantidade" placeholder="Quantidade" type="number">
+            <button>Adicionar</button>
+        </form>
+    </div>
+    <div class="card">
+        <table style="width:100%"><tr><th>Nome</th><th>Venda</th><th>Compra</th><th>Lucro</th><th>Estoque</th></tr>{rows}</table>
     </div>
     """
-    return render_template_string(T, content=content, nome_negocio=c.nome_negocio, titulo="Configurações")
+    return render_template_string(TEMPLATE, content=content, config=conf)
 
 @app.route("/utilizadores", methods=["GET", "POST"])
 def utilizadores():
-    if not require_login() or not is_admin():
+    if "user_id" not in session or session.get("tipo") != "admin":
         return redirect("/")
     if request.method == "POST":
-        nome = request.form.get("nome", "").strip()
-        email = request.form.get("email", "").strip().lower()
-        senha = request.form.get("senha", "")
-        if not nome or not email or not senha:
-            flash("Preenche todos os campos.")
-        elif Usuario.query.filter_by(email=email).first():
+        email = request.form["email"]
+        if Usuario.query.filter_by(email=email).first():
             flash("Email já existe.")
         else:
-            db.session.add(Usuario(nome=nome, email=email, senha=generate_password_hash(senha), tipo="funcionario"))
+            u = Usuario(nome=request.form["nome"], email=email, senha=generate_password_hash(request.form["senha"]), tipo="funcionario")
+            db.session.add(u)
             db.session.commit()
-            flash("Funcionário criado.")
-            return redirect("/utilizadores")
-    linhas = "".join(
-        f"<tr><td>{u.nome}</td><td>{u.email}</td><td>{u.tipo}</td></tr>"
-        for u in Usuario.query.order_by(Usuario.id).all()
-    )
+        return redirect("/utilizadores")
+    users = Usuario.query.all()
+    rows = "".join(f"<tr><td>{u.nome}</td><td>{u.email}</td><td>{u.tipo}</td><td><a href='/redefinir/{u.id}'>Redefinir senha</a></td></tr>" for u in users)
     content = f"""
     <div class="card">
-      <h2>Criar funcionário</h2>
-      <form method="POST">
-        <label>Nome</label><input name="nome" required>
-        <label>Email</label><input type="email" name="email" required>
-        <label>Senha</label><input type="password" name="senha" required>
-        <button type="submit">Criar</button>
-      </form>
+        <h2>Novo Funcionário</h2>
+        <form method="POST">
+            <input name="nome" placeholder="Nome" required>
+            <input name="email" placeholder="Email" type="email" required>
+            <input name="senha" placeholder="Senha" required>
+            <button>Criar</button>
+        </form>
     </div>
-    <div class="card">
-      <h2>Lista</h2>
-      <table><tr><th>Nome</th><th>Email</th><th>Tipo</th></tr>{linhas}</table>
+    <div class="card"><table style="width:100%"><tr><th>Nome</th><th>Email</th><th>Tipo</th><th></th></tr>{rows}</table></div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/redefinir/<int:uid>", methods=["GET", "POST"])
+def redefinir(uid):
+    if "user_id" not in session or session.get("tipo") != "admin":
+        return redirect("/")
+    user = Usuario.query.get_or_404(uid)
+    if request.method == "POST":
+        user.senha = generate_password_hash(request.form["senha"])
+        db.session.commit()
+        flash("Senha redefinida.")
+        return redirect("/utilizadores")
+    content = f"""
+    <div class="card" style="max-width:400px;">
+        <h2>Redefinir senha de {user.nome}</h2>
+        <form method="POST">
+            <input name="senha" placeholder="Nova senha" required>
+            <button>Guardar</button>
+        </form>
     </div>
     """
-    cfg = get_config()
-    return render_template_string(T, content=content, nome_negocio=cfg.nome_negocio, titulo="Utilizadores")
+    return render_template_string(TEMPLATE, content=content, config=get_config())
+
+@app.route("/configuracoes", methods=["GET", "POST"])
+def configuracoes():
+    if "user_id" not in session or session.get("tipo") != "admin":
+        return redirect("/")
+    conf = get_config()
+    if request.method == "POST":
+        conf.nome_negocio = request.form["nome_negocio"]
+        conf.moeda = request.form["moeda"]
+        conf.meta_venda = float(request.form.get("meta_venda", 0))
+        db.session.commit()
+        flash("Definições guardadas.")
+        return redirect("/configuracoes")
+    content = f"""
+    <div class="card" style="max-width:500px;">
+        <h2>Definições</h2>
+        <form method="POST">
+            <label>Nome do negócio</label>
+            <input name="nome_negocio" value="{conf.nome_negocio}">
+            <label>Moeda (ex: Kz, €, R$, $)</label>
+            <input name="moeda" value="{conf.moeda}">
+            <label>Meta de venda diária</label>
+            <input name="meta_venda" type="number" step="0.01" value="{conf.meta_venda}">
+            <button>Guardar</button>
+        </form>
+    </div>
+    """
+    return render_template_string(TEMPLATE, content=content, config=conf)
 
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
-    app.run(host="0.0.0.0", port=5002, debug=True)
+    app.run(host="0.0.0.0", port=5000, debug=True)
